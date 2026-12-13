@@ -1,0 +1,7 @@
+# keep shell scripts LF - CRLF breaks them on Android and on Linux servers
+*.sh text eol=lf
+*.service text eol=lf
+Dockerfile text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
