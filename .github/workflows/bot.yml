@@ -49,11 +49,17 @@ jobs:
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
         run: python ci_write_config.py
 
-      # 19800 s = 5 h 30 m. `|| true` keeps a clean exit from going red;
-      # real failures still show in the log above.
+      # 19800 s = 5 h 30 m. Exit code 124 means the window closed normally and
+      # is expected; exit code 1 means the bot refused to start (bad token, bad
+      # settings) and must go red so it gets noticed.
       - name: Run bot
-        run: timeout 19800 python -u bot.py || true
-
-      - name: Tail of the log on failure
-        if: failure()
-        run: echo "check the Run bot step above"
+        run: |
+          set +e
+          timeout 19800 python -u bot.py
+          code=$?
+          if [ "$code" -eq 1 ]; then
+            echo "::error::bot refused to start - see the log above"
+            exit 1
+          fi
+          echo "exit $code (124 = job window ended, normal)"
+          exit 0

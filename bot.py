@@ -1029,7 +1029,7 @@ def main() -> int:
     if m == "pool":
         print(f"[+] key mode  : pool ({len(load_pool(cfg))} in stock)", file=sys.stderr)
     else:
-        print(f"[+] key mode  : mint ({KEYGEN.name})", file=sys.stderr)
+        print("[+] key mode  : mint (python, no keygen needed)", file=sys.stderr)
     if str(cfg.get("shared_key") or "").strip():
         ok, left, note = verify_key(str(cfg["shared_key"]).strip())
         state_txt = f"valid, {left} day(s) left" if ok else f"INVALID ({note})"
