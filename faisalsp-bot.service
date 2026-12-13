@@ -1,0 +1,26 @@
+[Unit]
+Description=FAISAL SP activation-key bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/faisalsp-bot
+ExecStart=/usr/bin/python3 -u /opt/faisalsp-bot/bot.py
+Restart=always
+RestartSec=5
+User=faisalsp
+Group=faisalsp
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+
+# The only things it needs to write.
+ReadWritePaths=/opt/faisalsp-bot
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

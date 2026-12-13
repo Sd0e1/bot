@@ -1,0 +1,19 @@
+# what must never leave this machine
+license_priv.bin
+bot_config.json
+*.pem
+
+# runtime state
+users.json
+users.json.tmp
+keys_pool.txt.tmp
+__pycache__/
+*.pyc
+
+# local run artefacts
+run.out.log
+run.err.log
+dist/
+
+# not needed in the repo — minting is pure Python there
+keygen.exe

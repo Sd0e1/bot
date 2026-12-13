@@ -1,0 +1,59 @@
+name: faisalsp-bot
+
+# The bot polls Telegram, so it does not need a port, a domain, or a card.
+# Each run lives ~5.5 hours, and the next scheduled run starts the moment it
+# ends. Telegram keeps undelivered updates for 24 hours, so a short gap costs
+# a few minutes of delay — never a lost message.
+on:
+  schedule:
+    - cron: "0 */6 * * *"      # 00:00, 06:00, 12:00, 18:00 UTC
+  workflow_dispatch:            # manual start from the Actions tab
+
+# Never let two pollers share the token — that is the 409 Conflict.
+concurrency:
+  group: faisalsp-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350          # hard ceiling is 360; leave room for setup
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install --quiet --disable-pip-version-check -r requirements.txt
+
+      # users.json survives between runs. Restore the newest cache whose key
+      # starts with "users-", then save a fresh one under this run's id.
+      - name: Restore state
+        uses: actions/cache@v4
+        with:
+          path: users.json
+          key: users-${{ github.run_id }}
+          restore-keys: |
+            users-
+
+      - name: Write config and private key
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          PRIVATE_KEY_B64: ${{ secrets.PRIVATE_KEY_B64 }}
+          ADMIN_IDS: ${{ secrets.ADMIN_IDS }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+        run: python ci_write_config.py
+
+      # 19800 s = 5 h 30 m. `|| true` keeps a clean exit from going red;
+      # real failures still show in the log above.
+      - name: Run bot
+        run: timeout 19800 python -u bot.py || true
+
+      - name: Tail of the log on failure
+        if: failure()
+        run: echo "check the Run bot step above"

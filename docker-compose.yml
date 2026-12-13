@@ -1,0 +1,16 @@
+services:
+  faisalsp-bot:
+    build: .
+    container_name: faisalsp-bot
+    restart: unless-stopped
+    # State and secrets live on the host, not in the image.
+    volumes:
+      - ./bot_config.json:/app/bot_config.json:ro
+      - ./license_priv.bin:/app/license_priv.bin:ro
+      - ./users.json:/app/users.json
+      - ./keys_pool.txt:/app/keys_pool.txt
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
