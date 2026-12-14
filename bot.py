@@ -148,6 +148,7 @@ class Telegram:
         self.token = token
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "FaisalSP-Bot/1.0"
+        self.conflicts = 0
 
     def call(self, method: str, **params: Any) -> dict[str, Any]:
         """One API call. Retries on network errors and Telegram 429s."""
@@ -195,14 +196,22 @@ class Telegram:
                 timeout=timeout,
                 allowed_updates=["message", "callback_query"],
             )
+            self.conflicts = 0
             return result if isinstance(result, list) else []
         except TelegramError as exc:
             if exc.code == 409:
-                # Another poller already owns the token. Never fight for it:
-                # stand down cleanly (exit 0) so the queue's next attempt takes
-                # over the instant the active one stops.
-                print("[=] another poller holds the token (409) - standing down", file=sys.stderr)
-                raise SystemExit(0)
+                # Another poller already owns the token. A single 409 is not
+                # proof of that: it also appears for a second or two when the
+                # previous run is being torn down. Only stand down after the
+                # conflict persists, and then exit 0 so the queue's next
+                # attempt takes over the instant the active poller stops.
+                self.conflicts += 1
+                if self.conflicts >= 3:
+                    print("[=] token is polled elsewhere (3x 409) - standing down", file=sys.stderr)
+                    raise SystemExit(0)
+                print(f"[=] getUpdates conflict {self.conflicts}/3 - retrying", file=sys.stderr)
+                time.sleep(3)
+                return []
             print(f"[!] getUpdates: {exc}", file=sys.stderr)
             time.sleep(3)
             return []

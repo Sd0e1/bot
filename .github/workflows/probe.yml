@@ -1,10 +1,13 @@
 name: probe
 
-# Diagnostic only - never scheduled.
-#   getUpdates -> 409 = a poller holds the token right now
-#   getUpdates -> 200 = nobody is polling
-# Sampled 20 times over 40 s, because one sample can land in the microseconds
-# between two long polls of a healthy poller.
+# Diagnostic only - never scheduled. Checks the token from the runner's
+# network (a home ISP can have Telegram blocked, the runner cannot).
+#
+# Deliberately does NOT call getUpdates: Telegram terminates the live poller's
+# long poll when a second getUpdates arrives, so probing that way knocks the
+# bot into a 409 retry loop and makes a healthy poller look dead. Liveness is
+# read from the "Run bot" step of the faisalsp-bot workflow instead - if it is
+# in progress for more than a couple of minutes, the poller is up.
 on:
   workflow_dispatch:
 
@@ -21,7 +24,7 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
           python - <<'PY'
-          import json, os, time, urllib.request, urllib.error
+          import json, os, urllib.request, urllib.error
           token = os.environ["BOT_TOKEN"]
           base = f"https://api.telegram.org/bot{token}"
 
@@ -40,27 +43,16 @@ jobs:
 
           code, me = call("getMe")
           if code != 200:
-              print(f"getMe -> HTTP {code}: {me.get('description')}")
+              print(f"token    : INVALID - HTTP {code}: {me.get('description')}")
               raise SystemExit(1)
-          print(f"token    : valid, @{me['result']['username']} (id {me['result']['id']})")
+          u = me["result"]
+          print(f"token    : valid, @{u['username']} (id {u['id']})")
 
           code, wh = call("getWebhookInfo")
           r = wh.get("result", {})
           print(f"webhook  : {r.get('url') or '(none, long polling)'}")
-          print(f"pending  : {r.get('pending_update_count')}")
+          print(f"pending  : {r.get('pending_update_count')} update(s) not yet delivered")
           if r.get("last_error_message"):
               print(f"last err : {r['last_error_message']}")
-
-          hits = []
-          for i in range(20):
-              code, body = call("getUpdates", {"timeout": 0, "limit": 1})
-              hits.append(code)
-              time.sleep(2)
-          alive = hits.count(409)
-          free = hits.count(200)
-          print(f"samples  : 409 x{alive}   200 x{free}   other {[h for h in hits if h not in (409, 200)]}")
-          if alive > free:
-              print("poller   : ALIVE")
-          else:
-              print("poller   : DOWN")
+          print(f"last sync: {r.get('last_synchronization_error_date') or 'never'}")
           PY
