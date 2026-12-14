@@ -39,6 +39,7 @@ import secrets
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -195,7 +196,17 @@ class Telegram:
                 allowed_updates=["message", "callback_query"],
             )
             return result if isinstance(result, list) else []
-        except (TelegramError, RuntimeError, requests.RequestException) as exc:
+        except TelegramError as exc:
+            if exc.code == 409:
+                # Another poller already owns the token. Never fight for it:
+                # stand down cleanly (exit 0) so the queue's next attempt takes
+                # over the instant the active one stops.
+                print("[=] another poller holds the token (409) - standing down", file=sys.stderr)
+                raise SystemExit(0)
+            print(f"[!] getUpdates: {exc}", file=sys.stderr)
+            time.sleep(3)
+            return []
+        except (RuntimeError, requests.RequestException) as exc:
             print(f"[!] getUpdates: {exc}", file=sys.stderr)
             time.sleep(3)
             return []
@@ -1047,46 +1058,60 @@ def main() -> int:
 
         for upd in updates:
             offset = max(offset, int(upd.get("update_id", 0)) + 1)
+            # One bad update must never take the poller down. A user who
+            # blocks the bot, a stale callback or a malformed message used to
+            # raise straight out of main() and kill the process for hours.
+            try:
+                handle_update(tg, cfg, state, upd)
+            except SystemExit:
+                raise
+            except Exception:
+                print(f"[!] update {upd.get('update_id')} failed:", file=sys.stderr)
+                traceback.print_exc()
+                time.sleep(1)
 
-            if "callback_query" in upd:
-                cb = upd["callback_query"]
-                user_id = int(cb["from"]["id"])
-                chat_id = int(cb["message"]["chat"]["id"]) if cb.get("message") else user_id
-                try:
-                    tg.call("answerCallbackQuery", callback_query_id=cb["id"])
-                except (TelegramError, RuntimeError, requests.RequestException):
-                    pass
-                if cb.get("data") == "getkey":
-                    handle_getkey(tg, cfg, state, user_id, chat_id)
-                continue
 
-            msg = upd.get("message")
-            if not msg or "chat" not in msg:
-                continue
-            user_id = int(msg["from"]["id"]) if msg.get("from") else 0
-            chat_id = int(msg["chat"]["id"])
-            text = str(msg.get("text") or "").strip()
-            if not text.startswith("/"):
-                continue
+def handle_update(tg, cfg, state, upd: dict[str, Any]) -> None:
 
-            # Telegram sends "/cmd@BotName" inside groups.
-            cmd = text.split()[0].split("@")[0].lower()
+    if "callback_query" in upd:
+        cb = upd["callback_query"]
+        user_id = int(cb["from"]["id"])
+        chat_id = int(cb["message"]["chat"]["id"]) if cb.get("message") else user_id
+        try:
+            tg.call("answerCallbackQuery", callback_query_id=cb["id"])
+        except (TelegramError, RuntimeError, requests.RequestException):
+            pass
+        if cb.get("data") == "getkey":
+            handle_getkey(tg, cfg, state, user_id, chat_id)
+        return
 
-            if cmd == "/start":
-                handle_start(tg, cfg, msg)
-            elif cmd == "/key":
-                handle_getkey(tg, cfg, state, user_id, chat_id)
-            elif cmd == "/mykey":
-                handle_mykey(tg, cfg, state, user_id, chat_id)
-            elif cmd == "/claim":
-                handle_claim(tg, cfg, user_id, chat_id)
-            elif cmd in ("/gen", "/stats", "/revoke", "/whois", "/addkeys", "/pool"):
-                if user_id in cfg["admin_ids"]:
-                    handle_admin(tg, cfg, state, msg, text)
-                else:
-                    send(tg, chat_id, "⛔️ هذا الأمر للإدارة فقط.")
-            else:
-                send(tg, chat_id, welcome_text(cfg), main_keyboard(cfg))
+    msg = upd.get("message")
+    if not msg or "chat" not in msg:
+        return
+    user_id = int(msg["from"]["id"]) if msg.get("from") else 0
+    chat_id = int(msg["chat"]["id"])
+    text = str(msg.get("text") or "").strip()
+    if not text.startswith("/"):
+        return
+
+    # Telegram sends "/cmd@BotName" inside groups.
+    cmd = text.split()[0].split("@")[0].lower()
+
+    if cmd == "/start":
+        handle_start(tg, cfg, msg)
+    elif cmd == "/key":
+        handle_getkey(tg, cfg, state, user_id, chat_id)
+    elif cmd == "/mykey":
+        handle_mykey(tg, cfg, state, user_id, chat_id)
+    elif cmd == "/claim":
+        handle_claim(tg, cfg, user_id, chat_id)
+    elif cmd in ("/gen", "/stats", "/revoke", "/whois", "/addkeys", "/pool"):
+        if user_id in cfg["admin_ids"]:
+            handle_admin(tg, cfg, state, msg, text)
+        else:
+            send(tg, chat_id, "⛔️ هذا الأمر للإدارة فقط.")
+    else:
+        send(tg, chat_id, welcome_text(cfg), main_keyboard(cfg))
 
 
 if __name__ == "__main__":
