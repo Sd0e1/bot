@@ -1,12 +1,10 @@
 name: probe
 
-# Diagnostic only - never scheduled. Answers one question from the runner's
-# network (which is not blocked like some home ISPs are):
-#   is the bot token valid, and is a poller currently holding it?
-#
-#   getUpdates -> 409 Conflict  = a poller is alive right now (good)
-#   getUpdates -> 200 []        = nobody is polling (the bot is down)
-#   getMe      -> 401           = token is dead
+# Diagnostic only - never scheduled.
+#   getUpdates -> 409 = a poller holds the token right now
+#   getUpdates -> 200 = nobody is polling
+# Sampled 20 times over 40 s, because one sample can land in the microseconds
+# between two long polls of a healthy poller.
 on:
   workflow_dispatch:
 
@@ -23,7 +21,7 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
           python - <<'PY'
-          import json, os, urllib.request, urllib.error
+          import json, os, time, urllib.request, urllib.error
           token = os.environ["BOT_TOKEN"]
           base = f"https://api.telegram.org/bot{token}"
 
@@ -35,7 +33,10 @@ jobs:
                   with urllib.request.urlopen(req, timeout=20) as r:
                       return r.status, json.loads(r.read())
               except urllib.error.HTTPError as e:
-                  return e.code, json.loads(e.read() or b"{}")
+                  try:
+                      return e.code, json.loads(e.read() or b"{}")
+                  except ValueError:
+                      return e.code, {}
 
           code, me = call("getMe")
           if code != 200:
@@ -44,16 +45,22 @@ jobs:
           print(f"token    : valid, @{me['result']['username']} (id {me['result']['id']})")
 
           code, wh = call("getWebhookInfo")
-          print(f"webhook  : {wh['result'].get('url') or '(none, long polling)'}")
-          print(f"pending  : {wh['result'].get('pending_update_count')} update(s) waiting")
-          if wh["result"].get("last_error_message"):
-              print(f"last err : {wh['result']['last_error_message']}")
+          r = wh.get("result", {})
+          print(f"webhook  : {r.get('url') or '(none, long polling)'}")
+          print(f"pending  : {r.get('pending_update_count')}")
+          if r.get("last_error_message"):
+              print(f"last err : {r['last_error_message']}")
 
-          code, _ = call("getUpdates", {"timeout": 0, "limit": 1})
-          if code == 409:
-              print("poller   : ALIVE (409 Conflict - something holds the token)")
-          elif code == 200:
-              print("poller   : DOWN (nobody holds the token)")
+          hits = []
+          for i in range(20):
+              code, body = call("getUpdates", {"timeout": 0, "limit": 1})
+              hits.append(code)
+              time.sleep(2)
+          alive = hits.count(409)
+          free = hits.count(200)
+          print(f"samples  : 409 x{alive}   200 x{free}   other {[h for h in hits if h not in (409, 200)]}")
+          if alive > free:
+              print("poller   : ALIVE")
           else:
-              print(f"poller   : unknown, HTTP {code}")
+              print("poller   : DOWN")
           PY
