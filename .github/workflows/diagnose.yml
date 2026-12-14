@@ -1,0 +1,59 @@
+name: diagnose
+
+# Diagnostic only - never scheduled. Runs bot.py for 90 seconds in the runner
+# and prints everything it says, so the startup output is visible even while
+# the real poller job is still in progress.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install --quiet --disable-pip-version-check -r requirements.txt
+
+      - name: Write config and private key
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          PRIVATE_KEY_B64: ${{ secrets.PRIVATE_KEY_B64 }}
+          ADMIN_IDS: ${{ secrets.ADMIN_IDS }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+        run: python ci_write_config.py
+
+      - name: requests reachability
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, requests
+          token = os.environ["BOT_TOKEN"]
+          try:
+              r = requests.post(f"https://api.telegram.org/bot{token}/getMe", json={}, timeout=20)
+              print("requests  : HTTP", r.status_code, r.json().get("ok"))
+          except Exception as exc:
+              print("requests  : FAILED", type(exc).__name__, str(exc)[:300])
+          try:
+              r = requests.post(f"https://api.telegram.org/bot{token}/getUpdates",
+                                json={"timeout": 0, "limit": 1}, timeout=20)
+              print("getUpdates: HTTP", r.status_code, r.text[:200])
+          except Exception as exc:
+              print("getUpdates: FAILED", type(exc).__name__, str(exc)[:300])
+          PY
+
+      - name: Run bot.py for 90 seconds
+        run: |
+          set +e
+          timeout -s INT 90 python -u bot.py 2>&1 | head -80
+          echo "--- pipeline status: ${PIPESTATUS[0]} ---"
+          exit 0
